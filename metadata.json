@@ -1,0 +1,6 @@
+{
+  "name": "Lonely Gourmet Designer",
+  "description": "出張先の駅名とジャンルから実在する隠れた名店を検索し、デザイン視点での美しい独白（モノローグ）とGoogle Mapsでナビゲートするグルメ探索アプリ。",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

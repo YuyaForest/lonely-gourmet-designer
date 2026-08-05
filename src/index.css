@@ -1,0 +1,174 @@
+@import url('https://fonts.googleapis.com/css2?family=Noto+Sans+JP:wght@400;500;700&family=Noto+Serif+JP:wght@400;600&family=Playfair+Display:ital,wght@0,600;0,700;1,600;1,700&family=Plus+Jakarta+Sans:wght@600;700&display=swap');
+@import "tailwindcss";
+
+@theme {
+  --color-warm-bg: #faf6f0;
+  --color-warm-on-bg: #2c221e;
+  --color-warm-surface: #ffffff;
+  --color-warm-surface-dim: #fdfbfa;
+  --color-warm-surface-container: #f6ebd9;
+  --color-warm-surface-container-low: #fdf9f4;
+  --color-warm-surface-container-high: #eedcb8;
+  --color-warm-surface-container-highest: #e3cda1;
+  --color-warm-on-surface-variant: #68544c;
+  
+  --color-warm-primary: #d85a38;
+  --color-warm-on-primary: #ffffff;
+  --color-warm-primary-container: #fcece7;
+  --color-warm-on-primary-container: #7a220b;
+  
+  --color-warm-secondary: #e59b3c;
+  --color-warm-on-secondary: #ffffff;
+  --color-warm-secondary-container: #fdf3e2;
+  --color-warm-on-secondary-container: #7d4a07;
+  
+  --color-warm-tertiary: #698a6a;
+  --color-warm-tertiary-container: #eef5ee;
+  --color-warm-on-tertiary-container: #1b3b1c;
+  
+  --color-warm-outline: #85736c;
+  --color-warm-outline-variant: #d8c2bb;
+
+  --font-playfair: "Playfair Display", serif;
+  --font-noto-serif: "Noto Serif JP", serif;
+  --font-noto-sans: "Noto Sans JP", sans-serif;
+  --font-jakarta: "Plus Jakarta Sans", sans-serif;
+}
+
+/* Base style resets */
+body {
+  background-color: #faf6f0;
+  color: #2c221e;
+  font-family: "Noto Sans JP", sans-serif;
+}
+
+/* Brand Typography helper classes */
+.gourmet-display-lg {
+  font-family: "Playfair Display", serif;
+  font-size: 48px;
+  font-weight: 700;
+  line-height: 1.2;
+  letter-spacing: -0.01em;
+}
+
+@media (max-width: 640px) {
+  .gourmet-display-lg {
+    font-size: 32px;
+  }
+}
+
+.gourmet-headline-md {
+  font-family: "Playfair Display", serif;
+  font-size: 24px;
+  font-weight: 600;
+  line-height: 1.4;
+}
+
+.gourmet-body-lg {
+  font-family: "Noto Serif JP", serif;
+  font-size: 18px;
+  font-weight: 400;
+  line-height: 1.8;
+}
+
+.gourmet-body-md {
+  font-family: "Noto Sans JP", sans-serif;
+  font-size: 16px;
+  font-weight: 400;
+  line-height: 1.6;
+}
+
+.gourmet-label-sm {
+  font-family: "Plus Jakarta Sans", sans-serif;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1;
+  letter-spacing: 0.05em;
+}
+
+/* Organic sepia-toned craft shadow */
+.shadow-organic {
+  box-shadow: 0 4px 24px -4px rgba(44, 34, 30, 0.04), 0 2px 8px -2px rgba(44, 34, 30, 0.02);
+}
+
+.shadow-organic-lg {
+  box-shadow: 0 10px 40px -6px rgba(44, 34, 30, 0.06), 0 4px 16px -4px rgba(44, 34, 30, 0.03);
+}
+
+/* Bespoke styling for Gemini Local Insights list structure */
+.insights-content ul {
+  list-style-type: none;
+  padding-left: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.625rem;
+}
+
+.insights-content li {
+  position: relative;
+  padding-left: 1.375rem;
+  font-size: 0.8125rem; /* text-[13px] */
+  line-height: 1.45;
+  color: #68544c; /* on-surface-variant */
+}
+
+.insights-content li::before {
+  content: "✦";
+  position: absolute;
+  left: 0.125rem;
+  top: 0.05rem;
+  color: #d85a38; /* warm-primary */
+  font-size: 0.75rem;
+}
+
+/* Custom fade animations */
+@keyframes fadeIn {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.animate-fade-in {
+  animation: fadeIn 0.3s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+@keyframes spinSlow {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.animate-spin-slow {
+  animation: spinSlow 8s linear infinite;
+}
+
+/* Custom bounce animations for TTS audio wave visualizer */
+@keyframes bounceCustom1 {
+  0%, 100% { height: 4px; }
+  50% { height: 12px; }
+}
+@keyframes bounceCustom2 {
+  0%, 100% { height: 6px; }
+  50% { height: 10px; }
+}
+@keyframes bounceCustom3 {
+  0%, 100% { height: 3px; }
+  50% { height: 14px; }
+}
+@keyframes bounceCustom4 {
+  0%, 100% { height: 5px; }
+  50% { height: 8px; }
+}
+
+.animate-bounce-custom-1 { animation: bounceCustom1 0.6s ease-in-out infinite; }
+.animate-bounce-custom-2 { animation: bounceCustom2 0.45s ease-in-out infinite; }
+.animate-bounce-custom-3 { animation: bounceCustom3 0.75s ease-in-out infinite; }
+.animate-bounce-custom-4 { animation: bounceCustom4 0.5s ease-in-out infinite; }
