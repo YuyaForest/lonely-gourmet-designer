@@ -6,7 +6,6 @@ import { ApiKeySplash } from "./components/ApiKeySplash";
 import { GeocodeResponseData, GourmetResult } from "./types";
 import { 
   Sparkles, 
-  AlertTriangle, 
   Loader2, 
   ChevronDown, 
   ChevronUp,
@@ -14,7 +13,6 @@ import {
   Pause,
   Square,
   Volume2,
-  VolumeX,
   Languages
 } from "lucide-react";
 
@@ -30,7 +28,10 @@ export default function App() {
   if (!hasValidKey) {
     return <ApiKeySplash />;
   }
+  return <GourmetApp />;
+}
 
+function GourmetApp() {
   // Default the map view to Shinbashi Station, Tokyo on initial load (classic gourmet spot)
   const [currentLocation, setCurrentLocation] = useState<GeocodeResponseData | null>({
     source: "v3",
@@ -43,8 +44,6 @@ export default function App() {
   // Lonely Gourmet Designer State
   const [gourmetResult, setGourmetResult] = useState<GourmetResult | null>(null);
   const [gourmetLoading, setGourmetLoading] = useState(false);
-  const [stationQuery, setStationQuery] = useState("");
-  const [categoryQuery, setCategoryQuery] = useState("");
 
   const [isInsightsExpanded, setIsInsightsExpanded] = useState(true);
 
@@ -61,14 +60,12 @@ export default function App() {
     setZoom(newZoom);
   };
 
-  const handleGourmetResult = (result: GourmetResult | null, station: string, category: string) => {
+  const handleGourmetResult = (result: GourmetResult | null, _station: string, _category: string) => {
     setGourmetResult(result);
-    setStationQuery(station);
-    setCategoryQuery(category);
     setIsInsightsExpanded(true); // Auto expand to show the English translation + TTS controls
 
     // Stop active speech when result changes
-    if (window.speechSynthesis) {
+    if (typeof window !== "undefined" && window.speechSynthesis) {
       window.speechSynthesis.cancel();
       setTtsState("stopped");
     }
@@ -76,7 +73,7 @@ export default function App() {
 
   // Web Speech API - Text to Speech controls
   const speakMonologue = () => {
-    if (!gourmetResult?.englishTranslation3 || !window.speechSynthesis) return;
+    if (!gourmetResult?.englishTranslation3 || typeof window === "undefined" || !window.speechSynthesis) return;
 
     if (ttsState === "paused") {
       window.speechSynthesis.resume();
@@ -111,7 +108,9 @@ export default function App() {
     };
 
     utterance.onerror = (e) => {
-      console.error("Speech synthesis error:", e);
+      if (e.error !== "interrupted" && e.error !== "canceled") {
+        console.error("Speech synthesis error:", e.error);
+      }
       setTtsState("stopped");
     };
 
@@ -120,14 +119,14 @@ export default function App() {
   };
 
   const pauseMonologue = () => {
-    if (window.speechSynthesis && ttsState === "playing") {
+    if (typeof window !== "undefined" && window.speechSynthesis && ttsState === "playing") {
       window.speechSynthesis.pause();
       setTtsState("paused");
     }
   };
 
   const stopMonologue = () => {
-    if (window.speechSynthesis) {
+    if (typeof window !== "undefined" && window.speechSynthesis) {
       window.speechSynthesis.cancel();
       setTtsState("stopped");
     }
@@ -136,7 +135,7 @@ export default function App() {
   // Clean up speech synthesis on component unmount
   useEffect(() => {
     return () => {
-      if (window.speechSynthesis) {
+      if (typeof window !== "undefined" && window.speechSynthesis) {
         window.speechSynthesis.cancel();
       }
     };
@@ -144,7 +143,7 @@ export default function App() {
 
   // Sync voices on load
   useEffect(() => {
-    if (window.speechSynthesis) {
+    if (typeof window !== "undefined" && window.speechSynthesis) {
       window.speechSynthesis.getVoices();
     }
   }, []);
@@ -186,9 +185,11 @@ export default function App() {
               {/* Local Insights Banner Overlaid at the bottom */}
               <div className="absolute bottom-4 left-4 right-4 md:bottom-6 md:left-6 md:right-auto md:w-[480px] md:max-w-[calc(100vw-3rem)] bg-white/95 backdrop-blur-md border border-[#d8c2bb] rounded-2xl shadow-organic-lg z-20 overflow-hidden transition-all duration-300 animate-fade-in" id="local-insights-container">
                 {/* Header */}
-                <div 
+                <button
+                  type="button"
                   onClick={() => setIsInsightsExpanded(prev => !prev)}
-                  className="px-4 py-3 bg-[#fcece7]/40 border-b border-[#d8c2bb]/50 flex items-center justify-between cursor-pointer select-none hover:bg-[#fdf9f4]/80 transition-colors"
+                  aria-expanded={isInsightsExpanded}
+                  className="w-full px-4 py-3 bg-[#fcece7]/40 border-b border-[#d8c2bb]/50 flex items-center justify-between cursor-pointer select-none hover:bg-[#fdf9f4]/80 transition-colors text-left"
                 >
                   <div className="flex items-center gap-2">
                     <Sparkles className={`w-4 h-4 text-[#d85a38] ${gourmetLoading ? "animate-pulse" : ""}`} />
@@ -199,14 +200,14 @@ export default function App() {
                       English Monologue
                     </span>
                   </div>
-                  <button className="text-[#68544c] hover:text-[#2c221e] transition-colors">
+                  <span className="text-[#68544c] hover:text-[#2c221e] transition-colors">
                     {isInsightsExpanded ? (
                       <ChevronDown className="w-4 h-4" />
                     ) : (
                       <ChevronUp className="w-4 h-4" />
                     )}
-                  </button>
-                </div>
+                  </span>
+                </button>
 
                 {/* Content Area */}
                 {isInsightsExpanded && (

@@ -104,6 +104,14 @@ GEMINI_API_KEY=your_gemini_api_key_here
 
 ---
 
+## 🗺️ 5. Maps App Products
+
+このアプリの姉妹品として「釣りキチサンディー」があります。本作品を仮にゴローとした場合、npm脆弱性やモデル切り替え対応の為、深夜アニメのようにワンクールづつgithubの公開レポがチェンジする予定です。
+
+This app has a sister product called 'Tsurikichi Sandy' (Angler Sandy). If we tentatively call this project 'Goro,' the public GitHub repository is scheduled to rotate every season—just like a late-night anime—to handle npm vulnerabilities and model transitions.
+
+---
+
 ## 📜 ライセンス
 
 MIT License

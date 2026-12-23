@@ -1,9 +1,7 @@
 import React, { useState } from "react";
 import { 
-  Search, 
   MapPin, 
   AlertCircle, 
-  Globe, 
   Sparkles,
   Info,
   Loader2,
@@ -87,7 +85,9 @@ export function Sidebar({
       const geocodeRes = await fetch(`/api/geocode?address=${encodeURIComponent(stationVal)}`);
       if (geocodeRes.ok) {
         const stationGeocode: GeocodeResponseData = await geocodeRes.json();
-        onSelectLocation(stationGeocode, 15);
+        if (Number.isFinite(stationGeocode?.location?.lat) && Number.isFinite(stationGeocode?.location?.lng)) {
+          onSelectLocation(stationGeocode, 15);
+        }
       }
 
       // 2. Query our gourmet endpoint for the monologue
@@ -110,7 +110,9 @@ export function Sidebar({
       const shopGeocodeRes = await fetch(`/api/geocode?address=${encodeURIComponent(shopSearchQuery)}`);
       if (shopGeocodeRes.ok) {
         const shopGeocode: GeocodeResponseData = await shopGeocodeRes.json();
-        onSelectLocation(shopGeocode, 17);
+        if (Number.isFinite(shopGeocode?.location?.lat) && Number.isFinite(shopGeocode?.location?.lng)) {
+          onSelectLocation(shopGeocode, 17);
+        }
       }
     } catch (err: any) {
       console.error(err);
@@ -169,6 +171,7 @@ export function Sidebar({
               <input
                 type="text"
                 value={station}
+                maxLength={80}
                 onChange={(e) => setStation(e.target.value)}
                 placeholder="例: 新橋駅, 新宿駅, 銀座駅"
                 className="w-full px-3.5 py-2.5 text-sm bg-[#fdfbfa] border border-[#d8c2bb] rounded-xl focus:outline-none focus:ring-1 focus:ring-[#d85a38] focus:border-[#d85a38] text-[#2c221e] placeholder:text-gray-400 font-medium transition-all"
@@ -182,6 +185,7 @@ export function Sidebar({
               <input
                 type="text"
                 value={category}
+                maxLength={80}
                 onChange={(e) => setCategory(e.target.value)}
                 placeholder="例: 焼き鳥, ラーメン, 寿司, カツカレー"
                 className="w-full px-3.5 py-2.5 text-sm bg-[#fdfbfa] border border-[#d8c2bb] rounded-xl focus:outline-none focus:ring-1 focus:ring-[#d85a38] focus:border-[#d85a38] text-[#2c221e] placeholder:text-gray-400 font-medium transition-all"
@@ -213,6 +217,7 @@ export function Sidebar({
               const isActive = activePresetId === preset.id;
               return (
                 <button
+                  type="button"
                   key={preset.id}
                   onClick={() => handlePresetClick(preset)}
                   className={`p-3.5 text-left rounded-xl transition-all border flex flex-col gap-1 ${
@@ -328,6 +333,7 @@ export function Sidebar({
           </p>
           <div className="flex items-center gap-2 pt-1">
             <button
+              type="button"
               onClick={() => onSetZoom(Math.max(2, currentZoom - 1))}
               className="flex-1 py-2 px-3 text-xs font-semibold bg-[#fdfbfa] border border-[#d8c2bb] hover:bg-[#fdf9f4] text-[#2c221e] rounded-lg transition-all shadow-xs cursor-pointer font-jakarta"
             >
@@ -337,6 +343,7 @@ export function Sidebar({
               {currentZoom}x
             </div>
             <button
+              type="button"
               onClick={() => onSetZoom(Math.min(21, currentZoom + 1))}
               className="flex-1 py-2 px-3 text-xs font-semibold bg-[#fdfbfa] border border-[#d8c2bb] hover:bg-[#fdf9f4] text-[#2c221e] rounded-lg transition-all shadow-xs cursor-pointer font-jakarta"
             >

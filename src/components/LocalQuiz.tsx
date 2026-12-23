@@ -27,6 +27,15 @@ interface LocalQuizProps {
 
 type QuizStage = "select-category" | "loading" | "questions" | "results";
 
+function isSafeHttpUrl(uri: string): boolean {
+  try {
+    const parsed = new URL(uri);
+    return parsed.protocol === "https:" || parsed.protocol === "http:";
+  } catch {
+    return false;
+  }
+}
+
 export function LocalQuiz({ address, locationName, onBackToInsights, latitude, longitude }: LocalQuizProps) {
   const [stage, setStage] = useState<QuizStage>("select-category");
   const [category, setCategory] = useState<QuizCategory | null>(null);
@@ -332,7 +341,9 @@ export function LocalQuiz({ address, locationName, onBackToInsights, latitude, l
                 Gemini grounded this quiz on verified Google Maps locations and review snippets near your chosen spot:
               </p>
               <div className="flex flex-col gap-1.5 pt-1">
-                {quizData.groundingSources.map((source, sIdx) => (
+                {quizData.groundingSources
+                  .filter((source) => isSafeHttpUrl(source.uri))
+                  .map((source, sIdx) => (
                   <a
                     key={sIdx}
                     href={source.uri}

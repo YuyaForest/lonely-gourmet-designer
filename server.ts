@@ -3,12 +3,116 @@ import express from "express";
 import path from "path";
 import { createServer as createViteServer } from "vite";
 
+const RATE_LIMIT_WINDOW_MS = 60_000;
+const RATE_LIMIT_MAX_REQUESTS = 30;
+const requestCounters = new Map<string, { count: number; resetAt: number }>();
+
+const cleanupTimer = setInterval(() => {
+  const now = Date.now();
+  for (const [key, entry] of requestCounters.entries()) {
+    if (entry.resetAt <= now) {
+      requestCounters.delete(key);
+    }
+  }
+}, RATE_LIMIT_WINDOW_MS);
+cleanupTimer.unref();
+
+function sanitizeTextInput(value: unknown, maxLength: number): string | null {
+  if (typeof value !== "string") return null;
+  const cleaned = value.replace(/[\u0000-\u001F\u007F]/g, " ").trim();
+  if (!cleaned || cleaned.length > maxLength) return null;
+  return cleaned;
+}
+
+function isSafeHttpUrl(raw: unknown): raw is string {
+  if (typeof raw !== "string") return false;
+  try {
+    const parsed = new URL(raw);
+    return parsed.protocol === "https:" || parsed.protocol === "http:";
+  } catch {
+    return false;
+  }
+}
+
+function escapeHtml(text: string): string {
+  return text
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+}
+
+function redactSecrets(message: unknown): string {
+  const str = message instanceof Error ? message.message : String(message ?? "Unknown error");
+  return str
+    .replace(/([?&]key=)[^&\s]+/gi, "$1[REDACTED]")
+    .replace(/AIza[0-9A-Za-z_-]{20,}/g, "[REDACTED_API_KEY]");
+}
+
+function isValidLatLng(lat: unknown, lng: unknown): boolean {
+  return (
+    typeof lat === "number" &&
+    typeof lng === "number" &&
+    Number.isFinite(lat) &&
+    Number.isFinite(lng) &&
+    lat >= -90 &&
+    lat <= 90 &&
+    lng >= -180 &&
+    lng <= 180
+  );
+}
+
+function apiRateLimiter(req: express.Request, res: express.Response, next: express.NextFunction) {
+  if (req.path === "/health") {
+    return next();
+  }
+
+  const clientIp = req.ip || req.socket.remoteAddress || "unknown";
+  const now = Date.now();
+  const existing = requestCounters.get(clientIp);
+
+  if (!existing || existing.resetAt <= now) {
+    requestCounters.set(clientIp, { count: 1, resetAt: now + RATE_LIMIT_WINDOW_MS });
+    return next();
+  }
+
+  if (existing.count >= RATE_LIMIT_MAX_REQUESTS) {
+    return res.status(429).json({
+      error: "Too many requests. Please wait a moment and try again."
+    });
+  }
+
+  existing.count += 1;
+  return next();
+}
+
 async function startServer() {
   const app = express();
   const PORT = 3000;
 
-  // Middleware to parse JSON
-  app.use(express.json());
+  // Hide Express fingerprint and set safe response headers (iframe-compatible)
+  app.disable("x-powered-by");
+  app.use((req, res, next) => {
+    res.setHeader("X-Content-Type-Options", "nosniff");
+    res.setHeader("Referrer-Policy", "strict-origin-when-cross-origin");
+    res.setHeader("Permissions-Policy", "camera=(), microphone=(), geolocation=()");
+    next();
+  });
+
+  // Middleware to parse JSON with tight size limit
+  app.use(express.json({ limit: "16kb" }));
+
+  // Handle malformed JSON payloads cleanly without leaking stack traces
+  app.use((err: unknown, req: express.Request, res: express.Response, next: express.NextFunction) => {
+    if (err && typeof err === "object" && "status" in err && (err as { status?: number }).status === 400) {
+      return res.status(400).json({ error: "Invalid JSON request body." });
+    }
+    return next(err);
+  });
+
+  // Apply rate limiting to API routes
+  app.use("/api", apiRateLimiter);
 
   // API routes FIRST
   app.get("/api/health", (req, res) => {
@@ -17,23 +121,21 @@ async function startServer() {
 
   // Geocoding Proxy Route using Google Geocoding v4 with beta and v3 fallbacks
   app.get("/api/geocode", async (req, res) => {
-    const address = req.query.address as string;
+    const address = sanitizeTextInput(req.query.address, 200);
     if (!address) {
-      return res.status(400).json({ error: "Address is required" });
+      return res.status(400).json({ error: "A valid address (1-200 characters) is required." });
     }
 
     const apiKey = process.env.GOOGLE_MAPS_PLATFORM_KEY;
     if (!apiKey) {
-      return res.status(500).json({ 
-        error: "Google Maps API Key (GOOGLE_MAPS_PLATFORM_KEY) is not configured in the server's environment variables." 
+      return res.status(500).json({
+        error: "Google Maps API key is not configured on the server."
       });
     }
 
     try {
-      // 1. Try V4 API endpoint (as requested by user)
+      // 1. Try V4 API endpoint
       const v4Url = `https://geocode.googleapis.com/v4/geocode/address/${encodeURIComponent(address)}`;
-      console.log(`[Geocode Proxy] Attempting Geocoding V4 request for: "${address}"`);
-      
       const v4Response = await fetch(v4Url, {
         method: "GET",
         headers: {
@@ -43,36 +145,37 @@ async function startServer() {
       });
 
       if (v4Response.ok) {
-        const data = await v4Response.json() as any;
-        if (data && data.results && data.results.length > 0) {
-          const result = data.results[0];
-          console.log(`[Geocode Proxy] V4 successful.`);
+        const data = (await v4Response.json()) as any;
+        const result = data?.results?.[0];
+        const lat = result?.location?.latitude;
+        const lng = result?.location?.longitude;
+        if (result && isValidLatLng(lat, lng)) {
           return res.json({
             source: "v4",
-            formattedAddress: result.formattedAddress || address,
-            location: {
-              lat: result.location?.latitude,
-              lng: result.location?.longitude
-            },
-            viewport: result.viewport ? {
-              northeast: {
-                lat: result.viewport.high?.latitude,
-                lng: result.viewport.high?.longitude
-              },
-              southwest: {
-                lat: result.viewport.low?.latitude,
-                lng: result.viewport.low?.longitude
-              }
-            } : null,
-            placeId: result.placeId
+            formattedAddress: typeof result.formattedAddress === "string" ? result.formattedAddress : address,
+            location: { lat, lng },
+            viewport:
+              result.viewport &&
+              isValidLatLng(result.viewport.high?.latitude, result.viewport.high?.longitude) &&
+              isValidLatLng(result.viewport.low?.latitude, result.viewport.low?.longitude)
+                ? {
+                    northeast: {
+                      lat: result.viewport.high.latitude,
+                      lng: result.viewport.high.longitude
+                    },
+                    southwest: {
+                      lat: result.viewport.low.latitude,
+                      lng: result.viewport.low.longitude
+                    }
+                  }
+                : null,
+            placeId: typeof result.placeId === "string" ? result.placeId : undefined
           });
         }
       }
 
       // 2. Fallback to V4 Beta
       const v4BetaUrl = `https://geocode.googleapis.com/v4beta/geocode/address/${encodeURIComponent(address)}`;
-      console.log(`[Geocode Proxy] V4 failed/unsupported. Trying Geocoding V4 Beta...`);
-      
       const v4BetaResponse = await fetch(v4BetaUrl, {
         method: "GET",
         headers: {
@@ -82,82 +185,85 @@ async function startServer() {
       });
 
       if (v4BetaResponse.ok) {
-        const data = await v4BetaResponse.json() as any;
-        if (data && data.results && data.results.length > 0) {
-          const result = data.results[0];
-          console.log(`[Geocode Proxy] V4 Beta successful.`);
+        const data = (await v4BetaResponse.json()) as any;
+        const result = data?.results?.[0];
+        const lat = result?.location?.latitude;
+        const lng = result?.location?.longitude;
+        if (result && isValidLatLng(lat, lng)) {
           return res.json({
             source: "v4beta",
-            formattedAddress: result.formattedAddress || address,
-            location: {
-              lat: result.location?.latitude,
-              lng: result.location?.longitude
-            },
-            viewport: result.viewport ? {
-              northeast: {
-                lat: result.viewport.high?.latitude,
-                lng: result.viewport.high?.longitude
-              },
-              southwest: {
-                lat: result.viewport.low?.latitude,
-                lng: result.viewport.low?.longitude
-              }
-            } : null,
-            placeId: result.placeId
+            formattedAddress: typeof result.formattedAddress === "string" ? result.formattedAddress : address,
+            location: { lat, lng },
+            viewport:
+              result.viewport &&
+              isValidLatLng(result.viewport.high?.latitude, result.viewport.high?.longitude) &&
+              isValidLatLng(result.viewport.low?.latitude, result.viewport.low?.longitude)
+                ? {
+                    northeast: {
+                      lat: result.viewport.high.latitude,
+                      lng: result.viewport.high.longitude
+                    },
+                    southwest: {
+                      lat: result.viewport.low.latitude,
+                      lng: result.viewport.low.longitude
+                    }
+                  }
+                : null,
+            placeId: typeof result.placeId === "string" ? result.placeId : undefined
           });
         }
       }
 
       // 3. Fallback to V3 Geocoding endpoint
-      const v3Url = `https://maps.googleapis.com/maps/api/geocode/json?address=${encodeURIComponent(address)}&key=${apiKey}`;
-      console.log(`[Geocode Proxy] V4 and Beta failed/unsupported. Falling back to Geocoding V3 REST...`);
-      
+      const v3Url = `https://maps.googleapis.com/maps/api/geocode/json?address=${encodeURIComponent(address)}&key=${encodeURIComponent(apiKey)}`;
       const v3Response = await fetch(v3Url);
       if (!v3Response.ok) {
-        const errorText = await v3Response.text();
-        throw new Error(`V3 Geocoding fallback failed with status ${v3Response.status}: ${errorText}`);
+        console.error(`[Geocode Proxy] V3 Geocoding fallback failed with status ${v3Response.status}`);
+        return res.status(502).json({ error: "Unable to resolve location at this time." });
       }
 
-      const v3Data = await v3Response.json() as any;
-      if (v3Data.status === "OK" && v3Data.results && v3Data.results.length > 0) {
-        const result = v3Data.results[0];
-        console.log(`[Geocode Proxy] V3 fallback successful.`);
+      const v3Data = (await v3Response.json()) as any;
+      const v3Result = v3Data?.results?.[0];
+      const v3Lat = v3Result?.geometry?.location?.lat;
+      const v3Lng = v3Result?.geometry?.location?.lng;
+
+      if (v3Data.status === "OK" && v3Result && isValidLatLng(v3Lat, v3Lng)) {
         return res.json({
           source: "v3",
-          formattedAddress: result.formatted_address,
-          location: result.geometry?.location,
-          viewport: result.geometry?.viewport,
-          placeId: result.place_id
-        });
-      } else {
-        return res.status(404).json({
-          error: `Geocoding failed for "${address}". Status: ${v3Data.status || "UNKNOWN"}. Error Message: ${v3Data.error_message || "No results found"}`
+          formattedAddress: typeof v3Result.formatted_address === "string" ? v3Result.formatted_address : address,
+          location: { lat: v3Lat, lng: v3Lng },
+          viewport: v3Result.geometry?.viewport ?? null,
+          placeId: typeof v3Result.place_id === "string" ? v3Result.place_id : undefined
         });
       }
-    } catch (error: any) {
-      console.error("[Geocode Proxy] Error during geocoding:", error);
-      res.status(500).json({
-        error: error.message || "An internal error occurred while geocoding the address."
+
+      return res.status(404).json({
+        error: "No matching location was found for the requested address."
+      });
+    } catch (error: unknown) {
+      console.error("[Geocode Proxy] Error during geocoding:", redactSecrets(error));
+      return res.status(500).json({
+        error: "An internal error occurred while geocoding the address."
       });
     }
   });
 
-  // Gemini AI Insights route using gemini-3.5-flash
+  // Gemini AI Insights route using structured plain-text output (no raw LLM HTML)
   app.post("/api/insights", async (req, res) => {
-    const { address } = req.body;
+    const address = sanitizeTextInput(req.body?.address, 200);
     if (!address) {
-      return res.status(400).json({ error: "Address is required for AI Insights." });
+      return res.status(400).json({ error: "A valid address (1-200 characters) is required for AI Insights." });
     }
 
     const apiKey = process.env.GEMINI_API_KEY;
     if (!apiKey) {
       return res.status(500).json({
-        error: "Gemini API key is not configured. Please add GEMINI_API_KEY in the Secrets panel."
+        error: "Gemini API key is not configured on the server."
       });
     }
 
     try {
-      const { GoogleGenAI } = await import("@google/genai");
+      const { GoogleGenAI, Type } = await import("@google/genai");
       const ai = new GoogleGenAI({
         apiKey,
         httpOptions: {
@@ -167,37 +273,55 @@ async function startServer() {
         }
       });
 
-      console.log(`[Insights API] Requesting Gemini local insights for: "${address}"`);
-
-      const prompt = `You are a local tour guide for ${address}. Give me exactly 3 short, highly engaging, and unusual or surprising fun facts about this place. Keep each fact under 2 sentences. Format the response as a clean HTML unordered list (<ul>) so I can inject it directly.`;
+      const prompt = `You are a local tour guide for "${address}". Provide exactly 3 short, engaging, and surprising fun facts about this place. Keep each fact under 2 sentences as plain text with no HTML tags.`;
 
       const response = await ai.models.generateContent({
         model: "gemini-3.5-flash",
         contents: prompt,
+        config: {
+          responseMimeType: "application/json",
+          responseSchema: {
+            type: Type.OBJECT,
+            properties: {
+              facts: {
+                type: Type.ARRAY,
+                items: { type: Type.STRING }
+              }
+            },
+            required: ["facts"]
+          }
+        }
       });
 
-      const htmlText = response.text || "<ul><li>No details generated.</li></ul>";
-      console.log(`[Insights API] Generated response: ${htmlText.substring(0, 100)}...`);
-      res.json({ html: htmlText });
-    } catch (error: any) {
-      console.error("[Insights API] Error generating fun facts:", error);
-      res.status(500).json({
-        error: error.message || "An error occurred while generating local insights with Gemini."
+      const parsed = response.text ? JSON.parse(response.text) : { facts: [] };
+      const facts: string[] = Array.isArray(parsed.facts)
+        ? parsed.facts.filter((f: unknown): f is string => typeof f === "string" && f.trim().length > 0).slice(0, 5)
+        : [];
+
+      const safeFacts = facts.length > 0 ? facts : ["No details generated."];
+      const safeHtml = `<ul>${safeFacts.map((fact) => `<li>${escapeHtml(fact)}</li>`).join("")}</ul>`;
+
+      return res.json({ facts: safeFacts, html: safeHtml });
+    } catch (error: unknown) {
+      console.error("[Insights API] Error generating fun facts:", redactSecrets(error));
+      return res.status(500).json({
+        error: "An error occurred while generating local insights."
       });
     }
   });
 
   // Lonely Gourmet Designer API route using gemini-3.5-flash with Google Search Grounding
   app.post("/api/gourmet", async (req, res) => {
-    const { station, category } = req.body;
+    const station = sanitizeTextInput(req.body?.station, 80);
+    const category = sanitizeTextInput(req.body?.category, 80);
     if (!station || !category) {
-      return res.status(400).json({ error: "Both station and category are required." });
+      return res.status(400).json({ error: "Both station and category (1-80 characters) are required." });
     }
 
     const apiKey = process.env.GEMINI_API_KEY;
     if (!apiKey) {
       return res.status(500).json({
-        error: "Gemini API key is not configured. Please add GEMINI_API_KEY in the Secrets panel."
+        error: "Gemini API key is not configured on the server."
       });
     }
 
@@ -211,8 +335,6 @@ async function startServer() {
           }
         }
       });
-
-      console.log(`[Gourmet API] Finding gourmet spot near: "${station}" for category: "${category}"`);
 
       const prompt = `あなたは出張の多いデザイン職のビジネスマンです。
 出張先の駅名「${station}」周辺で、食べたい料理ジャンル「${category}」の「実在する」高評価な店舗を、Google検索等を用いて1つ特定してください。
@@ -257,7 +379,7 @@ JSONレスポンスのスキーマ:
       });
 
       if (!response.text) {
-        throw new Error("No response from Gemini.");
+        throw new Error("Empty model response");
       }
 
       let cleanedText = response.text.trim();
@@ -271,27 +393,58 @@ JSONレスポンスのスキーマ:
       }
       cleanedText = cleanedText.trim();
 
-      const gourmetData = JSON.parse(cleanedText);
-      res.json(gourmetData);
-    } catch (error: any) {
-      console.error("[Gourmet API] Error generating gourmet monologue:", error);
-      res.status(500).json({
-        error: error.message || "An error occurred while researching gourmet spots near the station."
+      const parsed = JSON.parse(cleanedText);
+      const requiredKeys = [
+        "shopName",
+        "address",
+        "section1",
+        "section2",
+        "section3",
+        "englishTranslation3"
+      ] as const;
+
+      for (const key of requiredKeys) {
+        if (typeof parsed?.[key] !== "string" || !parsed[key].trim()) {
+          throw new Error(`Invalid gourmet response field: ${key}`);
+        }
+      }
+
+      return res.json({
+        shopName: parsed.shopName.trim(),
+        address: parsed.address.trim(),
+        section1: parsed.section1.trim(),
+        section2: parsed.section2.trim(),
+        section3: parsed.section3.trim(),
+        englishTranslation3: parsed.englishTranslation3.trim()
+      });
+    } catch (error: unknown) {
+      console.error("[Gourmet API] Error generating gourmet monologue:", redactSecrets(error));
+      return res.status(500).json({
+        error: "お近くの店舗の探索中にエラーが発生しました。しばらくしてから再度お試しください。"
       });
     }
   });
 
   // Gemini AI Quiz route supporting standard and Hyperlocal mode (with Google Maps Grounding Lite)
   app.post("/api/quiz", async (req, res) => {
-    const { address, category, hyperlocal, latitude, longitude } = req.body;
+    const address = sanitizeTextInput(req.body?.address, 200);
+    const category = sanitizeTextInput(req.body?.category, 60);
+    const hyperlocal = Boolean(req.body?.hyperlocal);
+    const latitude = req.body?.latitude !== undefined ? Number(req.body.latitude) : undefined;
+    const longitude = req.body?.longitude !== undefined ? Number(req.body.longitude) : undefined;
+
     if (!address || !category) {
       return res.status(400).json({ error: "Both address and category are required to generate a quiz." });
+    }
+
+    if (hyperlocal && (latitude !== undefined || longitude !== undefined) && !isValidLatLng(latitude, longitude)) {
+      return res.status(400).json({ error: "Invalid latitude or longitude coordinates." });
     }
 
     const apiKey = process.env.GEMINI_API_KEY;
     if (!apiKey) {
       return res.status(500).json({
-        error: "Gemini API key is not configured. Please add GEMINI_API_KEY in the Secrets panel."
+        error: "Gemini API key is not configured on the server."
       });
     }
 
@@ -310,11 +463,11 @@ JSONレスポンスのスキーマ:
       let groundingSources: Array<{ uri: string; title: string }> = [];
 
       if (hyperlocal) {
-        console.log(`[Quiz API] Requesting HYPERLOCAL Gemini quiz for: "${address}" [Category: ${category}] [LatLng: ${latitude}, ${longitude}]`);
-        
-        // Formulate a robust prompt requesting raw JSON output
+        const safeLat = isValidLatLng(latitude, longitude) ? (latitude as number) : 0;
+        const safeLng = isValidLatLng(latitude, longitude) ? (longitude as number) : 0;
+
         const prompt = `You are an expert local guide and quiz master.
-Using the Google Maps Grounding tool, research ultra-specific, granular, and challenging local details about "${address}" near coordinates (latitude: ${latitude}, longitude: ${longitude}).
+Using the Google Maps Grounding tool, research ultra-specific, granular, and challenging local details about "${address}" near coordinates (latitude: ${safeLat}, longitude: ${safeLng}).
 Generate an extremely difficult 3-question multiple-choice quiz about "${address}" in the category of "${category}".
 Since this is Hyperlocal mode, make the questions highly challenging and specific, testing deep local knowledge like precise landmark details, street layouts, reviewer feedback, or specific local establishments that regular visitors wouldn't know.
 
@@ -332,7 +485,6 @@ Output your response strictly as a valid JSON object matching this schema:
 
 CRITICAL: Your output MUST be a single, valid JSON block. Do NOT include any introductory or concluding text, explanations, or notes outside the JSON block. Do NOT wrap it in markdown block quotes (do not use \`\`\`json or \`\`\`). Only return raw JSON.`;
 
-        // Maps Grounding requires DO NOT set responseMimeType, DO NOT set responseSchema
         const response = await ai.models.generateContent({
           model: "gemini-3.5-flash",
           contents: prompt,
@@ -341,8 +493,8 @@ CRITICAL: Your output MUST be a single, valid JSON block. Do NOT include any int
             toolConfig: {
               retrievalConfig: {
                 latLng: {
-                  latitude: Number(latitude || 0),
-                  longitude: Number(longitude || 0)
+                  latitude: safeLat,
+                  longitude: safeLng
                 }
               }
             }
@@ -350,10 +502,9 @@ CRITICAL: Your output MUST be a single, valid JSON block. Do NOT include any int
         });
 
         if (!response.text) {
-          throw new Error("No quiz data received from the Hyperlocal Gemini engine.");
+          throw new Error("Empty quiz response");
         }
 
-        // Resilient JSON parsing (handling potential markdown code block wrappers)
         let cleanedText = response.text.trim();
         if (cleanedText.startsWith("```json")) {
           cleanedText = cleanedText.substring(7);
@@ -365,18 +516,13 @@ CRITICAL: Your output MUST be a single, valid JSON block. Do NOT include any int
         }
         cleanedText = cleanedText.trim();
 
-        try {
-          quizData = JSON.parse(cleanedText);
-        } catch (parseErr) {
-          console.error("[Quiz API] JSON parsing error. Raw response text was:", response.text);
-          throw new Error("Failed to parse the Hyperlocal quiz response as valid JSON. Please try again.");
-        }
+        quizData = JSON.parse(cleanedText);
 
-        // Extract Google Maps Grounding sources
+        // Extract and validate Google Maps / Web Grounding sources (http/https only)
         const chunks = response.candidates?.[0]?.groundingMetadata?.groundingChunks || [];
         for (const chunk of chunks) {
           if (chunk.maps) {
-            if (chunk.maps.uri) {
+            if (isSafeHttpUrl(chunk.maps.uri)) {
               groundingSources.push({
                 uri: chunk.maps.uri,
                 title: chunk.maps.title || "Local Map Spot"
@@ -386,10 +532,10 @@ CRITICAL: Your output MUST be a single, valid JSON block. Do NOT include any int
               for (const src of chunk.maps.placeAnswerSources) {
                 if (src.reviewSnippets && Array.isArray(src.reviewSnippets)) {
                   for (const snippet of src.reviewSnippets) {
-                    if (snippet.reviewUri) {
+                    if (isSafeHttpUrl(snippet.reviewUri)) {
                       groundingSources.push({
                         uri: snippet.reviewUri,
-                        title: snippet.reviewText 
+                        title: snippet.reviewText
                           ? `Review snippet: "${snippet.reviewText.substring(0, 45)}..."`
                           : "Review Snippet"
                       });
@@ -399,7 +545,7 @@ CRITICAL: Your output MUST be a single, valid JSON block. Do NOT include any int
               }
             }
           }
-          if (chunk.web && chunk.web.uri) {
+          if (chunk.web && isSafeHttpUrl(chunk.web.uri)) {
             groundingSources.push({
               uri: chunk.web.uri,
               title: chunk.web.title || "Web Search Link"
@@ -417,10 +563,7 @@ CRITICAL: Your output MUST be a single, valid JSON block. Do NOT include any int
           }
         }
         groundingSources = uniqueSources;
-
       } else {
-        console.log(`[Quiz API] Requesting Standard Gemini local quiz for: "${address}" [Category: ${category}]`);
-
         const prompt = `You are an expert local guide and quiz master. Generate a high-quality 3-question multiple-choice quiz about "${address}" in the category of "${category}". Ensure the questions are highly engaging, accurate, and test interesting aspects of local knowledge. For each question, supply exactly 4 options, specify the correct 0-based index of the correct answer, and provide a short, informative explanation of why that option is correct.`;
 
         const response = await ai.models.generateContent({
@@ -454,21 +597,20 @@ CRITICAL: Your output MUST be a single, valid JSON block. Do NOT include any int
         });
 
         if (!response.text) {
-          throw new Error("No quiz data received from Gemini.");
+          throw new Error("Empty quiz response");
         }
 
         quizData = JSON.parse(response.text);
       }
 
-      // Return both questions and groundingSources if available
-      res.json({
-        questions: quizData.questions || [],
+      return res.json({
+        questions: Array.isArray(quizData?.questions) ? quizData.questions : [],
         groundingSources: groundingSources.length > 0 ? groundingSources : undefined
       });
-    } catch (error: any) {
-      console.error("[Quiz API] Error generating local quiz:", error);
-      res.status(500).json({
-        error: error.message || "An error occurred while generating your custom local quiz."
+    } catch (error: unknown) {
+      console.error("[Quiz API] Error generating local quiz:", redactSecrets(error));
+      return res.status(500).json({
+        error: "An error occurred while generating your custom local quiz."
       });
     }
   });

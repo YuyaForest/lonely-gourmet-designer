@@ -1,4 +1,4 @@
-import { MapPin, Key, Settings, HelpCircle, Compass } from "lucide-react";
+import { Compass } from "lucide-react";
 
 export function ApiKeySplash() {
   return (
@@ -36,6 +36,7 @@ export function ApiKeySplash() {
                 href="https://console.cloud.google.com/google/maps-apis/start?utm_campaign=gmp-code-assist-ais"
                 target="_blank"
                 rel="noopener noreferrer"
+                referrerPolicy="no-referrer"
                 className="inline-flex items-center gap-1 text-xs font-bold text-[#d85a38] hover:underline mt-1.5 font-jakarta"
               >
                 Get API Key

@@ -32,13 +32,20 @@ export function MapContainer({
     setInfoWindowOpen(true);
   }, [center]);
 
+  const hasValidCenter =
+    Number.isFinite(center?.lat) && Number.isFinite(center?.lng);
+  const safeCenter = hasValidCenter ? center : { lat: 35.6664, lng: 139.7583 };
+
   return (
     <div className="w-full h-full min-h-[350px] relative">
       <Map
-        defaultCenter={center}
+        defaultCenter={safeCenter}
         defaultZoom={zoom}
-        zoom={zoom}
-        onZoomChanged={(ev) => onZoomChanged(ev.detail.zoom)}
+        onZoomChanged={(ev) => {
+          if (typeof ev.detail.zoom === "number" && Number.isFinite(ev.detail.zoom)) {
+            onZoomChanged(ev.detail.zoom);
+          }
+        }}
         gestureHandling="greedy"
         disableDefaultUI={false}
         mapId="DEMO_MAP_ID"
@@ -46,12 +53,12 @@ export function MapContainer({
         style={{ width: "100%", height: "100%" }}
       >
         {/* Dynamic panning and zooming handler */}
-        <MapRefHandler center={center} zoom={zoom} />
+        <MapRefHandler center={safeCenter} zoom={zoom} />
 
         {/* Customized high-contrast Advanced Marker */}
         <AdvancedMarker 
           ref={markerRef} 
-          position={center} 
+          position={safeCenter} 
           onClick={() => setInfoWindowOpen(prev => !prev)}
         >
           <Pin 
@@ -63,7 +70,7 @@ export function MapContainer({
         </AdvancedMarker>
 
         {/* Interactive Info Window */}
-        {infoWindowOpen && (
+        {infoWindowOpen && marker && (
           <InfoWindow 
             anchor={marker} 
             onCloseClick={() => setInfoWindowOpen(false)}
@@ -77,8 +84,8 @@ export function MapContainer({
                 {formattedAddress}
               </p>
               <div className="text-[10px] text-gray-400 font-mono flex gap-2">
-                <span>Lat: {center.lat.toFixed(5)}</span>
-                <span>Lng: {center.lng.toFixed(5)}</span>
+                <span>Lat: {safeCenter.lat.toFixed(5)}</span>
+                <span>Lng: {safeCenter.lng.toFixed(5)}</span>
               </div>
             </div>
           </InfoWindow>

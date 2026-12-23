@@ -11,13 +11,13 @@ export function MapRefHandler({ center, zoom }: MapRefHandlerProps) {
   const map = useMap();
 
   useEffect(() => {
-    if (map && center) {
+    if (map && center && Number.isFinite(center.lat) && Number.isFinite(center.lng)) {
       map.panTo(center);
     }
   }, [map, center]);
 
   useEffect(() => {
-    if (map && zoom !== undefined) {
+    if (map && Number.isFinite(zoom) && map.getZoom() !== zoom) {
       map.setZoom(zoom);
     }
   }, [map, zoom]);
