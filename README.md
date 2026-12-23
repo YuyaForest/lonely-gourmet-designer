@@ -77,7 +77,7 @@ GEMINI_API_KEY=your_gemini_api_key_here
 
 1. **リポジトリのクローン:**
    ```bash
-   git clone https://github.com/your-username/lonely-gourmet-designer.git
+   git clone https://github.com/yuyaforest/lonely-gourmet-designer.git
    cd lonely-gourmet-designer
    ```
 
