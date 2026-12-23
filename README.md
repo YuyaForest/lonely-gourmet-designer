@@ -118,4 +118,3 @@ MIT License
 
 ---
 
-© 2026 Lonely Gourmet Designer Platform
